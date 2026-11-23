@@ -22,13 +22,17 @@ export function loadSettings(): Settings {
   if (!raw) return { ...DEFAULT_SETTINGS };
   try {
     const parsed = JSON.parse(raw) as Partial<Settings>;
-    return {
-      sound: bool(parsed.sound, DEFAULT_SETTINGS.sound),
+    const settings: Settings = {
+      // A stored mute must not open the next visit silent. Sound starts on;
+      // the mute control can still turn it off for this visit.
+      sound: true,
       difficulty: difficulty(parsed.difficulty),
       humanMark: mark(parsed.humanMark),
       first: first(parsed.first),
       size: boardSize(parsed.size),
     };
+    if (parsed.sound !== true) write(SETTINGS_KEY, JSON.stringify(settings));
+    return settings;
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -73,10 +77,6 @@ function tally(value: Partial<Tally> | undefined): Tally {
 
 function count(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
-}
-
-function bool(value: unknown, fallback: boolean): boolean {
-  return typeof value === 'boolean' ? value : fallback;
 }
 
 function difficulty(value: unknown): Difficulty {

@@ -19,10 +19,7 @@ window.visualViewport?.addEventListener('resize', fitVisualViewport);
 window.visualViewport?.addEventListener('scroll', fitVisualViewport);
 window.addEventListener('resize', fitVisualViewport);
 window.addEventListener('orientationchange', fitVisualViewport);
-const resumeOnTap = () => unlockAudio();
-document.addEventListener('pointerdown', resumeOnTap, { capture: true, passive: true });
-document.addEventListener('pointerup', resumeOnTap, { capture: true, passive: true });
-document.addEventListener('touchend', resumeOnTap, { capture: true, passive: true });
+document.addEventListener('pointerdown', () => unlockAudio(), { capture: true, passive: true });
 
 const root = document.querySelector<HTMLElement>('#app');
 if (!root) throw new Error('Missing #app');
