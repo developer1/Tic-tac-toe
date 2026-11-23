@@ -29,12 +29,8 @@ interface Ui {
   bannerKicker: HTMLElement;
   bannerText: HTMLElement;
   bannerMark: HTMLElement;
-  youName: HTMLElement;
-  oppName: HTMLElement;
-  youMark: HTMLElement;
-  oppMark: HTMLElement;
-  youPlayer: HTMLElement;
-  oppPlayer: HTMLElement;
+  markX: HTMLElement;
+  markO: HTMLElement;
   tallyMain: HTMLElement;
   tallyTies: HTMLElement;
   board: HTMLElement;
@@ -409,16 +405,10 @@ class Session {
     if (!this.match) return;
     const match = this.match;
     const youMark = match.youMark;
-    const oppMark = other(youMark);
-    this.ui.youName.textContent = youMark;
-    this.ui.oppName.textContent = oppMark;
-    this.ui.youMark.replaceChildren(miniMark(youMark));
-    this.ui.oppMark.replaceChildren(miniMark(oppMark));
-    this.ui.youPlayer.setAttribute('aria-label', youMark);
-    this.ui.oppPlayer.setAttribute('aria-label', oppMark);
-
     const bucket = this.scores[match.mode];
-    this.ui.tallyMain.textContent = `${bucket.you} : ${bucket.opp}`;
+    const xScore = youMark === 'X' ? bucket.you : bucket.opp;
+    const oScore = youMark === 'O' ? bucket.you : bucket.opp;
+    this.ui.tallyMain.textContent = `${xScore} : ${oScore}`;
     this.ui.tallyTies.textContent = bucket.ties === 1 ? '1 tie' : `${bucket.ties} ties`;
 
     const status = this.status();
@@ -429,12 +419,9 @@ class Session {
     this.ui.bannerMark.replaceChildren(status.mark ? glyph(status.mark, false) : text(''));
     if (opts.handoff) restart(this.ui.banner, 'handoff');
 
-    const youActive = status.active === 'you';
-    const oppActive = status.active === 'opponent';
-    this.ui.youPlayer.classList.toggle('active', youActive);
-    this.ui.oppPlayer.classList.toggle('active', oppActive);
-    this.ui.youPlayer.classList.toggle('tone-o', youMark === 'O');
-    this.ui.oppPlayer.classList.toggle('tone-o', oppMark === 'O');
+    const activeMark = status.active === 'you' ? youMark : status.active === 'opponent' ? other(youMark) : null;
+    this.ui.markX.classList.toggle('active', activeMark === 'X');
+    this.ui.markO.classList.toggle('active', activeMark === 'O');
 
     if (this.ui.cells.length !== match.board.length) {
       layoutBoard(this.ui, match.size);
@@ -798,15 +785,15 @@ function build(root: HTMLElement): Ui {
   const bannerMark = el('div', { class: 'banner-mark', 'aria-hidden': 'true' });
   const banner = el('div', { class: 'banner', id: 'banner', 'aria-live': 'polite' }, el('div', { class: 'banner-copy' }, bannerKicker, bannerText), bannerMark);
 
-  const youName = el('div', { class: 'player-name', id: 'you-name' });
-  const oppName = el('div', { class: 'player-name', id: 'opp-name' });
-  const youMark = el('div', { class: 'player-markline', id: 'you-mark' });
-  const oppMark = el('div', { class: 'player-markline', id: 'opp-mark' });
-  const youPlayer = el('div', { class: 'player', id: 'player-you' }, el('div', {}, youName, youMark));
-  const oppPlayer = el('div', { class: 'player right', id: 'player-opp' }, el('div', {}, oppName, oppMark));
+  const markX = el('div', { class: 'score-mark', id: 'score-x', 'aria-label': 'X' }, miniMark('X'));
+  const markO = el('div', { class: 'score-mark', id: 'score-o', 'aria-label': 'O' }, miniMark('O'));
   const tallyMain = el('div', { class: 'tally-main', id: 'tally' });
   const tallyTies = el('div', { class: 'tally-ties', id: 'ties' });
-  const scoreboard = el('div', { class: 'scoreboard' }, youPlayer, el('div', { class: 'tally' }, tallyMain, tallyTies), oppPlayer);
+  const scoreboard = el(
+    'div',
+    { class: 'scoreboard' },
+    el('div', { class: 'score-cluster' }, markX, el('div', { class: 'tally' }, tallyMain, tallyTies), markO),
+  );
 
   const cellsWrap = el('div', { class: 'cells' });
   const wires = svg('svg', { class: 'wires', viewBox: '0 0 300 300', 'aria-hidden': 'true' }) as SVGSVGElement;
@@ -897,12 +884,8 @@ function build(root: HTMLElement): Ui {
     bannerKicker,
     bannerText,
     bannerMark,
-    youName,
-    oppName,
-    youMark,
-    oppMark,
-    youPlayer,
-    oppPlayer,
+    markX,
+    markO,
     tallyMain,
     tallyTies,
     board,

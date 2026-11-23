@@ -365,75 +365,34 @@ input { user-select: text; }
 .banner-mark .glyph { width: 44px; height: 44px; }
 
 .scoreboard {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  gap: 8px;
-  align-items: center;
+  display: flex;
+  justify-content: center;
 }
 
-.player {
+.score-cluster {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
+  justify-content: center;
+  gap: 12px;
 }
 
-.player > div:last-child { min-width: 0; }
-
-.player.right { flex-direction: row-reverse; text-align: right; }
-
-.avatar {
-  width: 42px;
-  height: 42px;
+.score-mark {
+  width: 36px;
+  height: 36px;
   flex: none;
-  border-radius: 50%;
   display: grid;
   place-items: center;
-  border: 2px solid rgba(196, 181, 253, 0.45);
-  color: var(--muted);
-  background: rgba(8, 3, 22, 0.55);
+  opacity: 0.42;
 }
 
-.avatar svg { width: 22px; height: 22px; }
-
-.player.active .avatar {
-  border-color: var(--x);
-  color: var(--x);
-  box-shadow: 0 0 12px rgba(34, 211, 238, 0.65);
+.score-mark .mini-mark {
+  width: 34px;
+  height: 34px;
 }
 
-.player.active.tone-o .avatar {
-  border-color: var(--o);
-  color: var(--o);
-  box-shadow: 0 0 12px rgba(255, 78, 205, 0.65);
+.score-mark.active {
+  opacity: 1;
 }
-
-.player-name {
-  font-weight: 800;
-  font-size: 22px;
-  letter-spacing: 0.04em;
-  color: var(--x);
-  text-shadow: 0 0 10px rgba(0, 229, 255, 0.8);
-  white-space: nowrap;
-}
-
-.player.tone-o .player-name {
-  color: var(--o);
-  text-shadow: 0 0 10px rgba(255, 140, 26, 0.8);
-}
-
-.player-markline {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.player.right .player-markline { justify-content: flex-end; }
-
-.mini-mark { width: 22px; height: 22px; display: block; }
 
 .tally {
   text-align: center;
