@@ -1,12 +1,12 @@
 import { chooseMove } from './ai';
 import { playButton, playLose, playPlace, playTie, playUndo, playWin, setMuted, unlockAudio } from './audio';
-import { vibrate } from './haptics';
 import { applyMove, canUndo, createMatch, markFor, undoMatch, type Match } from './match';
-import { legalMoves, other } from './rules';
-import { displayName, loadScores, loadSettings, saveScores, saveSettings } from './storage';
-import type { Cell, Difficulty, FirstChoice, Mark, Mode, Result, Scores, Settings, Side } from './types';
+import { isBoardSize, legalMoves, other, winLength } from './rules';
+import { loadScores, loadSettings, saveScores, saveSettings } from './storage';
+import type { BoardSize, Cell, Difficulty, FirstChoice, Mark, Mode, Result, Scores, Settings, Side } from './types';
 
 const SVG = 'http://www.w3.org/2000/svg';
+const SIZES: BoardSize[] = [3, 4, 5, 6, 7, 8];
 
 export function startApp(root: HTMLElement): void {
   const ui = build(root);
@@ -35,11 +35,11 @@ interface Ui {
   oppMark: HTMLElement;
   youPlayer: HTMLElement;
   oppPlayer: HTMLElement;
-  youAvatar: HTMLElement;
-  oppAvatar: HTMLElement;
   tallyMain: HTMLElement;
   tallyTies: HTMLElement;
   board: HTMLElement;
+  cellsWrap: HTMLElement;
+  wires: SVGSVGElement;
   cells: HTMLButtonElement[];
   winLine: SVGLineElement;
   undo: HTMLButtonElement;
@@ -47,14 +47,11 @@ interface Ui {
   backdrop: HTMLElement;
   sheet: HTMLElement;
   soundSwitch: HTMLButtonElement;
-  hapticSwitch: HTMLButtonElement;
   markSeg: HTMLButtonElement[];
   firstSeg: HTMLButtonElement[];
   diffSeg: HTMLButtonElement[];
-  friendYou: HTMLInputElement;
-  friendOpp: HTMLInputElement;
-  robotYou: HTMLInputElement;
-  robotOpp: HTMLInputElement;
+  sizeSeg: HTMLButtonElement[];
+  lineLabels: HTMLElement[];
   newGame: HTMLButtonElement;
   resetScore: HTMLButtonElement;
   closeSheet: HTMLButtonElement;
@@ -94,18 +91,21 @@ class Session {
     });
     ui.home.querySelector<HTMLButtonElement>('#play-friend')!.addEventListener('click', () => this.play('friend'));
     ui.home.querySelector<HTMLButtonElement>('#play-robot')!.addEventListener('click', () => this.play('robot'));
-    ui.cells.forEach((cell, index) => cell.addEventListener('click', () => this.onCell(index)));
+    ui.cellsWrap.addEventListener('click', (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const cell = target.closest('button.cell');
+      if (!(cell instanceof HTMLButtonElement) || !ui.cellsWrap.contains(cell)) return;
+      const index = Number(cell.dataset.i);
+      if (Number.isInteger(index)) this.onCell(index);
+    });
     ui.undo.addEventListener('click', () => this.onUndo());
     ui.rematch.addEventListener('click', () => this.onRematch());
     ui.soundSwitch.addEventListener('click', () => this.toggleSound());
-    ui.hapticSwitch.addEventListener('click', () => this.toggleHaptics());
     ui.markSeg.forEach((button) => button.addEventListener('click', () => this.setMark(button.dataset.mark as Mark)));
     ui.firstSeg.forEach((button) => button.addEventListener('click', () => this.setFirst(button.dataset.first as FirstChoice)));
     ui.diffSeg.forEach((button) => button.addEventListener('click', () => this.setDifficulty(button.dataset.difficulty as Difficulty)));
-    this.bindName(ui.friendYou, 'friendYou');
-    this.bindName(ui.friendOpp, 'friendOpp');
-    this.bindName(ui.robotYou, 'robotYou');
-    this.bindName(ui.robotOpp, 'robotOpp');
+    ui.sizeSeg.forEach((button) => button.addEventListener('click', () => this.setSize(Number(button.dataset.size))));
     ui.newGame.addEventListener('click', () => void this.onNewGame());
     ui.resetScore.addEventListener('click', () => void this.onReset());
     document.addEventListener('keydown', (event) => {
@@ -129,6 +129,7 @@ class Session {
     this.ui.game.hidden = true;
     this.setBackVisible(false);
     this.paintChrome();
+    this.paintSegs();
     this.paintHome();
   }
 
@@ -147,7 +148,9 @@ class Session {
       mode,
       youMark: this.settings.humanMark,
       first: resolveFirst(this.settings.first),
+      size: this.settings.size,
     });
+    this.shown = Array.from({ length: this.match.board.length }, () => null);
     this.ui.root.dataset.screen = 'game';
     this.ui.home.hidden = true;
     this.ui.game.hidden = false;
@@ -179,11 +182,9 @@ class Session {
     if (result) {
       this.commitScore(result);
       window.setTimeout(() => this.playOutcome(result, mode), 80);
-      vibrate(result === 'tie' ? [10, 36, 12] : [16, 28, 20, 28, 36], this.settings.haptics);
       this.paint({ animateIndex: index, handoff: true, freshGlow: true });
     } else {
       playPlace(placed, step);
-      vibrate(12, this.settings.haptics);
       this.paint({ animateIndex: index, handoff: true });
     }
   }
@@ -223,7 +224,6 @@ class Session {
     this.match = next;
     this.lineKey = '';
     playUndo();
-    vibrate(8, this.settings.haptics);
     this.ui.board.classList.remove('glow-x', 'glow-o', 'glow-tie', 'celebrate');
     this.paint({ force: true, handoff: true });
   }
@@ -257,7 +257,7 @@ class Session {
   }
 
   private async onReset(): Promise<void> {
-    const ok = await this.ask('Reset the friend score and the robot score?', 'Reset', 'Cancel');
+    const ok = await this.ask('Reset both scores?', 'Reset', 'Cancel');
     if (!ok) return;
     playButton();
     this.scores = { friend: { you: 0, opp: 0, ties: 0 }, robot: { you: 0, opp: 0, ties: 0 } };
@@ -275,14 +275,6 @@ class Session {
       playButton();
     }
     this.paintMute();
-  }
-
-  private toggleHaptics(): void {
-    this.settings.haptics = !this.settings.haptics;
-    saveSettings(this.settings);
-    playButton();
-    if (this.settings.haptics) vibrate(12, true);
-    this.paintSwitches();
   }
 
   private setMark(mark: Mark): void {
@@ -308,16 +300,13 @@ class Session {
     if (this.match?.mode === 'robot') this.paint();
   }
 
-  private bindName(input: HTMLInputElement, key: 'friendYou' | 'friendOpp' | 'robotYou' | 'robotOpp'): void {
-    input.addEventListener('input', () => {
-      this.settings[key] = input.value.slice(0, 18);
-      saveSettings(this.settings);
-      this.paintHome();
-      this.paint();
-    });
-    input.addEventListener('blur', () => {
-      input.value = this.settings[key];
-    });
+  private setSize(value: number): void {
+    if (!isBoardSize(value)) return;
+    this.settings.size = value;
+    saveSettings(this.settings);
+    playButton();
+    this.paintSegs();
+    this.paintHome();
   }
 
   private openSheet(): void {
@@ -335,11 +324,6 @@ class Session {
   }
 
   private syncSheet(): void {
-    const { ui, settings } = this;
-    ui.friendYou.value = settings.friendYou;
-    ui.friendOpp.value = settings.friendOpp;
-    ui.robotYou.value = settings.robotYou;
-    ui.robotOpp.value = settings.robotOpp;
     this.paintSwitches();
     this.paintSegs();
   }
@@ -348,20 +332,6 @@ class Session {
     if (!this.match || this.match.result) return true;
     if (this.thinking) return true;
     return this.match.mode === 'robot' && this.match.turn !== 'you';
-  }
-
-  private names(): { you: string; opp: string } {
-    const mode = this.match?.mode ?? 'friend';
-    if (mode === 'robot') {
-      return {
-        you: displayName(this.settings.robotYou, 'You'),
-        opp: displayName(this.settings.robotOpp, 'Robot'),
-      };
-    }
-    return {
-      you: displayName(this.settings.friendYou, 'You'),
-      opp: displayName(this.settings.friendOpp, 'Kid'),
-    };
   }
 
   private commitScore(result: Result): void {
@@ -411,35 +381,41 @@ class Session {
 
   private paintSwitches(): void {
     setSwitch(this.ui.soundSwitch, this.settings.sound);
-    setSwitch(this.ui.hapticSwitch, this.settings.haptics);
   }
 
   private paintSegs(): void {
+    const yours = this.settings.humanMark;
+    const theirs = other(yours);
+    const firstLabel: Record<string, string> = { player: yours, opponent: theirs, random: 'Random' };
     for (const button of this.ui.markSeg) {
       button.setAttribute('aria-pressed', button.dataset.mark === this.settings.humanMark ? 'true' : 'false');
     }
     for (const button of this.ui.firstSeg) {
-      button.setAttribute('aria-pressed', button.dataset.first === this.settings.first ? 'true' : 'false');
+      const key = button.dataset.first ?? '';
+      button.textContent = firstLabel[key] ?? button.textContent;
+      button.setAttribute('aria-pressed', key === this.settings.first ? 'true' : 'false');
     }
     for (const button of this.ui.diffSeg) {
       button.setAttribute('aria-pressed', button.dataset.difficulty === this.settings.difficulty ? 'true' : 'false');
     }
+    for (const button of this.ui.sizeSeg) {
+      button.setAttribute('aria-pressed', Number(button.dataset.size) === this.settings.size ? 'true' : 'false');
+    }
+    const line = `${winLength(this.settings.size)} in a row`;
+    for (const label of this.ui.lineLabels) label.textContent = line;
   }
 
   private paint(opts: { force?: boolean; animateIndex?: number; handoff?: boolean; freshGlow?: boolean } = {}): void {
     if (!this.match) return;
     const match = this.match;
-    const names = this.names();
     const youMark = match.youMark;
     const oppMark = other(youMark);
-    this.ui.youName.textContent = names.you;
-    this.ui.oppName.textContent = names.opp;
+    this.ui.youName.textContent = youMark;
+    this.ui.oppName.textContent = oppMark;
     this.ui.youMark.replaceChildren(miniMark(youMark));
     this.ui.oppMark.replaceChildren(miniMark(oppMark));
-    this.ui.youPlayer.setAttribute('aria-label', `${names.you} plays ${youMark}`);
-    this.ui.oppPlayer.setAttribute('aria-label', `${names.opp} plays ${oppMark}`);
-    this.ui.youAvatar.replaceChildren(iconPerson());
-    this.ui.oppAvatar.replaceChildren(match.mode === 'robot' ? iconRobot() : iconPerson());
+    this.ui.youPlayer.setAttribute('aria-label', youMark);
+    this.ui.oppPlayer.setAttribute('aria-label', oppMark);
 
     const bucket = this.scores[match.mode];
     this.ui.tallyMain.textContent = `${bucket.you} : ${bucket.opp}`;
@@ -449,7 +425,6 @@ class Session {
     this.ui.banner.dataset.status = status.code;
     this.ui.banner.classList.remove('tone-x', 'tone-o', 'tone-tie');
     this.ui.banner.classList.add(status.tone === 'x' ? 'tone-x' : status.tone === 'o' ? 'tone-o' : 'tone-tie');
-    this.ui.bannerKicker.textContent = match.mode === 'friend' ? 'Pass and play' : `Robot · ${cap(this.settings.difficulty)}`;
     this.ui.bannerText.textContent = status.text;
     this.ui.bannerMark.replaceChildren(status.mark ? glyph(status.mark, false) : text(''));
     if (opts.handoff) restart(this.ui.banner, 'handoff');
@@ -461,8 +436,18 @@ class Session {
     this.ui.youPlayer.classList.toggle('tone-o', youMark === 'O');
     this.ui.oppPlayer.classList.toggle('tone-o', oppMark === 'O');
 
+    if (this.ui.cells.length !== match.board.length) {
+      layoutBoard(this.ui, match.size);
+      this.shown = Array.from({ length: match.board.length }, () => null);
+    }
+    const lineText = `${winLength(match.size)} in a row`;
+    const modeText = match.mode === 'friend' ? 'Pass and play' : `Solo · ${cap(this.settings.difficulty)}`;
+    this.ui.bannerKicker.textContent = `${modeText} · ${lineText}`;
+    this.ui.board.dataset.size = String(match.size);
+    this.ui.board.dataset.need = String(winLength(match.size));
+
     const locked = this.locked();
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < match.board.length; i++) {
       const mark = match.board[i];
       const cell = this.ui.cells[i];
       if (opts.force || mark !== this.shown[i]) {
@@ -472,8 +457,8 @@ class Session {
       }
       cell.disabled = locked || Boolean(mark);
       cell.dataset.mark = mark ?? '';
-      const row = Math.floor(i / 3) + 1;
-      const col = (i % 3) + 1;
+      const row = Math.floor(i / match.size) + 1;
+      const col = (i % match.size) + 1;
       cell.setAttribute('aria-label', mark ? `Row ${row}, column ${col}, ${mark}` : `Row ${row}, column ${col}, empty`);
     }
 
@@ -508,7 +493,7 @@ class Session {
     if (!winLine) return;
     const mark = match.result === 'you' ? match.youMark : other(match.youMark);
     const key = winLine.join('');
-    const points = lineEnds(winLine);
+    const points = lineEnds(winLine, match.size);
     if (key !== this.lineKey) {
       line.setAttribute('x1', String(points.x1));
       line.setAttribute('y1', String(points.y1));
@@ -532,23 +517,23 @@ class Session {
 
   private status(): { text: string; mark: Mark | null; tone: 'x' | 'o' | 'tie'; active: Side | 'none'; code: string } {
     const match = this.match!;
-    const names = this.names();
     if (match.result === 'tie') {
       return { text: "It's a tie", mark: null, tone: 'tie', active: 'none', code: 'tie' };
     }
-    if (match.result === 'you') {
-      const mark = match.youMark;
-      return { text: winPhrase(names.you), mark, tone: mark === 'X' ? 'x' : 'o', active: 'you', code: 'win-you' };
-    }
-    if (match.result === 'opponent') {
-      const mark = other(match.youMark);
-      return { text: winPhrase(names.opp), mark, tone: mark === 'X' ? 'x' : 'o', active: 'opponent', code: 'win-opponent' };
+    if (match.result === 'you' || match.result === 'opponent') {
+      const mark = match.result === 'you' ? match.youMark : other(match.youMark);
+      return {
+        text: `${mark} wins`,
+        mark,
+        tone: mark === 'X' ? 'x' : 'o',
+        active: match.result,
+        code: match.result === 'you' ? 'win-you' : 'win-opponent',
+      };
     }
     const side = match.turn;
     const mark = markFor(match, side);
-    const name = side === 'you' ? names.you : names.opp;
     return {
-      text: turnPhrase(name),
+      text: `${mark}'s turn`,
       mark,
       tone: mark === 'X' ? 'x' : 'o',
       active: side,
@@ -588,32 +573,22 @@ function resolveFirst(choice: FirstChoice): Side {
   return Math.random() < 0.5 ? 'you' : 'opponent';
 }
 
-function turnPhrase(name: string): string {
-  if (name.trim().toLowerCase() === 'you') return 'Your turn';
-  return `${name}'s turn`;
-}
-
-function winPhrase(name: string): string {
-  if (name.trim().toLowerCase() === 'you') return 'You win';
-  return `${name} wins`;
-}
-
 function cap(value: string): string {
   return value.slice(0, 1).toUpperCase() + value.slice(1);
 }
 
 function difficultyBlurb(difficulty: Difficulty): string {
-  if (difficulty === 'easy') return 'Easy · a kid can win';
+  if (difficulty === 'easy') return 'Easy · misses often';
   if (difficulty === 'medium') return 'Medium · either way';
-  return 'Hard · plays perfect';
+  return 'Hard · hunts the line';
 }
 
 function tallyLine(mode: Mode, settings: Settings, scores: Scores): string {
   const tally = scores[mode];
-  const you = displayName(mode === 'friend' ? settings.friendYou : settings.robotYou, 'You');
-  const opp = displayName(mode === 'friend' ? settings.friendOpp : settings.robotOpp, mode === 'friend' ? 'Kid' : 'Robot');
+  const xScore = settings.humanMark === 'X' ? tally.you : tally.opp;
+  const oScore = settings.humanMark === 'O' ? tally.you : tally.opp;
   const ties = tally.ties ? ` · ${tally.ties} ${tally.ties === 1 ? 'tie' : 'ties'}` : '';
-  return `${you} ${tally.you} · ${opp} ${tally.opp}${ties}`;
+  return `X ${xScore} · O ${oScore}${ties}`;
 }
 
 function setSwitch(button: HTMLButtonElement, on: boolean): void {
@@ -626,10 +601,33 @@ function restart(node: HTMLElement, className: string): void {
   node.classList.add(className);
 }
 
-function lineEnds(line: number[]): { x1: number; y1: number; x2: number; y2: number } {
-  const center = (index: number) => ({ x: 50 + (index % 3) * 100, y: 50 + Math.floor(index / 3) * 100 });
+function layoutBoard(ui: Ui, size: BoardSize): void {
+  ui.board.style.setProperty('--n', String(size));
+  ui.cellsWrap.replaceChildren();
+  ui.cells = [];
+  for (let i = 0; i < size * size; i++) {
+    const cell = el('button', { class: 'cell', type: 'button', 'data-i': String(i) });
+    ui.cells.push(cell);
+    ui.cellsWrap.append(cell);
+  }
+  const span = size * 100;
+  ui.wires.setAttribute('viewBox', `0 0 ${span} ${span}`);
+  for (const node of Array.from(ui.wires.querySelectorAll('.grid-line'))) node.remove();
+  const inset = 10;
+  for (let i = 1; i < size; i++) {
+    const p = String(i * 100);
+    ui.wires.insertBefore(svg('line', { x1: p, y1: String(inset), x2: p, y2: String(span - inset), class: 'grid-line' }), ui.winLine);
+    ui.wires.insertBefore(
+      svg('line', { x1: String(inset), y1: p, x2: String(span - inset), y2: p, class: 'grid-line' }),
+      ui.winLine,
+    );
+  }
+}
+
+function lineEnds(line: number[], size: number): { x1: number; y1: number; x2: number; y2: number } {
+  const center = (index: number) => ({ x: (index % size) * 100 + 50, y: Math.floor(index / size) * 100 + 50 });
   const a = center(line[0]);
-  const b = center(line[2]);
+  const b = center(line[line.length - 1]);
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const len = Math.hypot(dx, dy) || 1;
@@ -746,22 +744,6 @@ function iconUndo(): SVGElement {
   return root;
 }
 
-function field(label: string, input: HTMLInputElement): HTMLElement {
-  return el('label', { class: 'field' }, el('span', {}, label), input);
-}
-
-function input(placeholder: string, id: string): HTMLInputElement {
-  const node = el('input', {
-    id,
-    type: 'text',
-    maxlength: '18',
-    placeholder,
-    autocomplete: 'off',
-    autocapitalize: 'words',
-  }) as HTMLInputElement;
-  return node;
-}
-
 function segButton(label: string, attrs: Record<string, string>): HTMLButtonElement {
   return el('button', { type: 'button', ...attrs }, label);
 }
@@ -797,13 +779,16 @@ function build(root: HTMLElement): Ui {
     { class: 'mode-card robot', type: 'button', id: 'play-robot' },
     el('div', { class: 'mode-icon' }, iconRobot()),
     robotBlurb,
-    el('div', { class: 'mode-title' }, 'Play vs robot'),
+    el('div', { class: 'mode-title' }, 'Play solo'),
     robotScore,
   );
+  const homeLine = el('div', { class: 'size-line' });
+  const homeSizes = SIZES.map((size) => segButton(`${size}×${size}`, { 'data-size': String(size) }));
   const home = el(
     'section',
     { class: 'home', id: 'home' },
     el('div', { class: 'hero' }, el('h1', {}, 'NEON TAC'), el('p', {}, 'Pass the phone. Take a turn.')),
+    el('div', { class: 'size-pick' }, el('div', { class: 'size-label' }, 'Board'), el('div', { class: 'seg size-seg' }, ...homeSizes), homeLine),
     playFriend,
     playRobot,
   );
@@ -817,31 +802,14 @@ function build(root: HTMLElement): Ui {
   const oppName = el('div', { class: 'player-name', id: 'opp-name' });
   const youMark = el('div', { class: 'player-markline', id: 'you-mark' });
   const oppMark = el('div', { class: 'player-markline', id: 'opp-mark' });
-  const youAvatar = el('div', { class: 'avatar', 'aria-hidden': 'true' });
-  const oppAvatar = el('div', { class: 'avatar', 'aria-hidden': 'true' });
-  const youPlayer = el('div', { class: 'player', id: 'player-you' }, youAvatar, el('div', {}, youName, youMark));
-  const oppPlayer = el('div', { class: 'player right', id: 'player-opp' }, oppAvatar, el('div', {}, oppName, oppMark));
+  const youPlayer = el('div', { class: 'player', id: 'player-you' }, el('div', {}, youName, youMark));
+  const oppPlayer = el('div', { class: 'player right', id: 'player-opp' }, el('div', {}, oppName, oppMark));
   const tallyMain = el('div', { class: 'tally-main', id: 'tally' });
   const tallyTies = el('div', { class: 'tally-ties', id: 'ties' });
   const scoreboard = el('div', { class: 'scoreboard' }, youPlayer, el('div', { class: 'tally' }, tallyMain, tallyTies), oppPlayer);
 
-  const cells: HTMLButtonElement[] = [];
   const cellsWrap = el('div', { class: 'cells' });
-  for (let i = 0; i < 9; i++) {
-    const cell = el('button', { class: 'cell', type: 'button', 'data-i': String(i) });
-    cells.push(cell);
-    cellsWrap.append(cell);
-  }
-  const wires = svg('svg', { class: 'wires', viewBox: '0 0 300 300', 'aria-hidden': 'true' });
-  for (const attrs of [
-    { x1: '100', y1: '14', x2: '100', y2: '286' },
-    { x1: '200', y1: '14', x2: '200', y2: '286' },
-    { x1: '14', y1: '100', x2: '286', y2: '100' },
-    { x1: '14', y1: '200', x2: '286', y2: '200' },
-  ]) {
-    const line = svg('line', { ...attrs, class: 'grid-line' });
-    wires.append(line);
-  }
+  const wires = svg('svg', { class: 'wires', viewBox: '0 0 300 300', 'aria-hidden': 'true' }) as SVGSVGElement;
   const winLine = svg('line', { id: 'win-line', x1: '0', y1: '0', x2: '0', y2: '0' }) as SVGLineElement;
   wires.append(winLine);
   const mountains = svg('svg', { class: 'mountains', viewBox: '0 0 300 140', preserveAspectRatio: 'xMidYMax slice', 'aria-hidden': 'true' });
@@ -865,11 +833,10 @@ function build(root: HTMLElement): Ui {
   const shell = el('main', { class: 'shell' }, topbar, home, game);
 
   const soundSwitch = el('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': 'true', 'aria-label': 'Sound' }, el('span', { class: 'knob' }));
-  const hapticSwitch = el('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': 'true', 'aria-label': 'Vibration' }, el('span', { class: 'knob' }));
   const markSeg = [segButton('X', { 'data-mark': 'X' }), segButton('O', { 'data-mark': 'O' })];
   const firstSeg = [
-    segButton('You', { 'data-first': 'player' }),
-    segButton('Opponent', { 'data-first': 'opponent' }),
+    segButton('X', { 'data-first': 'player' }),
+    segButton('O', { 'data-first': 'opponent' }),
     segButton('Random', { 'data-first': 'random' }),
   ];
   const diffSeg = [
@@ -877,10 +844,8 @@ function build(root: HTMLElement): Ui {
     segButton('Medium', { 'data-difficulty': 'medium' }),
     segButton('Hard', { 'data-difficulty': 'hard' }),
   ];
-  const friendYou = input('You', 'name-friend-you');
-  const friendOpp = input('Kid', 'name-friend-opp');
-  const robotYou = input('You', 'name-robot-you');
-  const robotOpp = input('Robot', 'name-robot-opp');
+  const sheetLine = el('p', { class: 'hint size-line' });
+  const sheetSizes = SIZES.map((size) => segButton(`${size}×${size}`, { 'data-size': String(size) }));
   const newGame = el('button', { class: 'text-btn', type: 'button', id: 'new-game' }, 'New game');
   const resetScore = el('button', { class: 'text-btn danger', type: 'button', id: 'reset-score' }, 'Reset score');
   const closeSheet = el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close settings' }, iconClose());
@@ -890,21 +855,18 @@ function build(root: HTMLElement): Ui {
     el('div', { class: 'sheet-handle' }),
     el('div', { class: 'sheet-head' }, el('h2', {}, 'Settings'), closeSheet),
     el('div', { class: 'row' }, el('div', { class: 'row-label' }, 'Sound'), soundSwitch),
-    el('div', { class: 'row' }, el('div', { class: 'row-label' }, 'Vibration'), hapticSwitch),
-    el('h3', {}, 'Your mark'),
+    el('h3', {}, 'Mark'),
     el('div', { class: 'seg', id: 'mark-seg' }, ...markSeg),
     el('h3', {}, 'Who starts'),
     el('p', { class: 'hint' }, 'Applies the next time a game starts.'),
     el('div', { class: 'seg', id: 'first-seg' }, ...firstSeg),
-    el('h3', {}, 'Robot'),
-    el('p', { class: 'hint' }, 'Easy wanders. Medium fights fair. Hard does not lose.'),
+    el('h3', {}, 'Solo'),
+    el('p', { class: 'hint' }, 'Easy wanders. Medium fights fair. Hard hunts for a line.'),
     el('div', { class: 'seg', id: 'diff-seg' }, ...diffSeg),
-    el('h3', {}, 'Pass and play'),
-    field('Your name', friendYou),
-    field('Friend’s name', friendOpp),
-    el('h3', {}, 'Versus robot'),
-    field('Your name', robotYou),
-    field('Robot’s name', robotOpp),
+    el('h3', {}, 'Board'),
+    el('p', { class: 'hint' }, 'Next game.'),
+    el('div', { class: 'seg size-seg' }, ...sheetSizes),
+    sheetLine,
     el('div', { class: 'sheet-actions' }, newGame, resetScore),
   );
   const backdrop = el('div', { class: 'backdrop', id: 'backdrop' });
@@ -919,7 +881,7 @@ function build(root: HTMLElement): Ui {
   dialog.hidden = true;
   game.hidden = true;
 
-  return {
+  const ui: Ui = {
     root,
     back,
     wordmark,
@@ -940,26 +902,23 @@ function build(root: HTMLElement): Ui {
     oppMark,
     youPlayer,
     oppPlayer,
-    youAvatar,
-    oppAvatar,
     tallyMain,
     tallyTies,
     board,
-    cells,
+    cellsWrap,
+    wires,
+    cells: [],
     winLine,
     undo,
     rematch,
     backdrop,
     sheet,
     soundSwitch,
-    hapticSwitch,
     markSeg,
     firstSeg,
     diffSeg,
-    friendYou,
-    friendOpp,
-    robotYou,
-    robotOpp,
+    sizeSeg: [...homeSizes, ...sheetSizes],
+    lineLabels: [homeLine, sheetLine],
     newGame,
     resetScore,
     closeSheet,
@@ -968,4 +927,6 @@ function build(root: HTMLElement): Ui {
     dialogYes,
     dialogNo,
   };
+  layoutBoard(ui, 3);
+  return ui;
 }

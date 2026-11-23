@@ -4,86 +4,100 @@ let muted = false;
 
 export function setMuted(next: boolean): void {
   muted = next;
+  if (master) master.gain.value = next ? 0 : 1;
 }
 
+/** Create and resume the context inside a user gesture. Safari stays silent until this runs. */
 export function unlockAudio(): void {
-  if (muted) return;
   try {
     const ctx = ensure();
-    if (ctx.state === 'suspended') void ctx.resume();
+    const buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    source.start();
+    if (ctx.state !== 'running') void ctx.resume();
   } catch {
     /* Sound is optional if a browser blocks the audio device. */
   }
 }
 
 export function playPlace(mark: 'X' | 'O', step: number): void {
-  const ctx = running();
-  if (!ctx) return;
-  const base = mark === 'X' ? 620 : 415;
-  const freq = base * (1 + Math.min(step, 8) * 0.035);
-  tone(ctx, freq, ctx.currentTime, 0.09, 'triangle', 0.16);
-  tone(ctx, freq * 2.01, ctx.currentTime, 0.07, 'sine', 0.045);
+  audible((ctx, when) => {
+    const base = mark === 'X' ? 740 : 494;
+    const freq = base * (1 + Math.min(step, 8) * 0.03);
+    tone(ctx, freq, when, 0.12, 'triangle', 0.55);
+    tone(ctx, freq * 2, when, 0.09, 'sine', 0.22);
+  });
 }
 
 export function playWin(): void {
-  const ctx = running();
-  if (!ctx) return;
-  const notes = [523.25, 659.25, 783.99, 1046.5];
-  notes.forEach((freq, index) => {
-    tone(ctx, freq, ctx.currentTime + index * 0.08, 0.18, 'triangle', 0.14);
-    tone(ctx, freq * 2, ctx.currentTime + index * 0.08, 0.12, 'sine', 0.03);
+  audible((ctx, when) => {
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((freq, index) => {
+      const start = when + index * 0.09;
+      tone(ctx, freq, start, 0.2, 'triangle', 0.48);
+      tone(ctx, freq * 2, start, 0.14, 'sine', 0.16);
+    });
   });
 }
 
 export function playLose(): void {
-  const ctx = running();
-  if (!ctx) return;
-  [392, 311.13, 246.94].forEach((freq, index) => {
-    tone(ctx, freq, ctx.currentTime + index * 0.09, 0.2, 'sine', 0.1);
+  audible((ctx, when) => {
+    [392, 311.13, 246.94].forEach((freq, index) => {
+      tone(ctx, freq, when + index * 0.1, 0.22, 'triangle', 0.42);
+    });
   });
 }
 
 export function playTie(): void {
-  const ctx = running();
-  if (!ctx) return;
-  tone(ctx, 440, ctx.currentTime, 0.14, 'triangle', 0.1);
-  tone(ctx, 554.37, ctx.currentTime + 0.1, 0.18, 'sine', 0.08);
+  audible((ctx, when) => {
+    tone(ctx, 494, when, 0.16, 'triangle', 0.42);
+    tone(ctx, 659.25, when + 0.11, 0.2, 'sine', 0.36);
+  });
 }
 
 export function playUndo(): void {
-  const ctx = running();
-  if (!ctx) return;
-  const start = ctx.currentTime;
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = 'sine';
-  osc.frequency.setValueAtTime(520, start);
-  osc.frequency.exponentialRampToValueAtTime(140, start + 0.12);
-  gain.gain.setValueAtTime(0.0001, start);
-  gain.gain.exponentialRampToValueAtTime(0.08, start + 0.015);
-  gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.13);
-  osc.connect(gain);
-  gain.connect(bus(ctx));
-  osc.start(start);
-  osc.stop(start + 0.14);
-  noise(ctx, start, 0.09, 0.04);
+  audible((ctx, when) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(640, when);
+    osc.frequency.exponentialRampToValueAtTime(160, when + 0.14);
+    gain.gain.setValueAtTime(0.4, when);
+    gain.gain.linearRampToValueAtTime(0.0001, when + 0.15);
+    osc.connect(gain);
+    gain.connect(bus(ctx));
+    osc.start(when);
+    osc.stop(when + 0.16);
+    tone(ctx, 220, when, 0.08, 'triangle', 0.28);
+  });
 }
 
 export function playButton(): void {
-  const ctx = running();
-  if (!ctx) return;
-  tone(ctx, 880, ctx.currentTime, 0.045, 'square', 0.04);
+  audible((ctx, when) => {
+    tone(ctx, 988, when, 0.06, 'triangle', 0.4);
+    tone(ctx, 1480, when, 0.05, 'sine', 0.18);
+  });
 }
 
-function running(): AudioContext | null {
-  if (muted) return null;
+function audible(play: (ctx: AudioContext, when: number) => void): void {
+  if (muted) return;
+  let ctx: AudioContext;
   try {
-    const ctx = ensure();
-    if (ctx.state === 'suspended') void ctx.resume();
-    return ctx.state === 'running' ? ctx : null;
+    ctx = ensure();
   } catch {
-    return null;
+    return;
   }
+  const run = () => {
+    if (muted || ctx.state !== 'running') return;
+    play(ctx, ctx.currentTime + 0.015);
+  };
+  if (ctx.state === 'running') {
+    run();
+    return;
+  }
+  void ctx.resume().then(run).catch(() => undefined);
 }
 
 function ensure(): AudioContext {
@@ -93,7 +107,7 @@ function ensure(): AudioContext {
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   context = new Ctor();
   master = context.createGain();
-  master.gain.value = 0.85;
+  master.gain.value = muted ? 0 : 1;
   master.connect(context.destination);
   return context;
 }
@@ -101,7 +115,7 @@ function ensure(): AudioContext {
 function bus(ctx: AudioContext): GainNode {
   if (!master) {
     master = ctx.createGain();
-    master.gain.value = 0.85;
+    master.gain.value = muted ? 0 : 1;
     master.connect(ctx.destination);
   }
   return master;
@@ -120,32 +134,10 @@ function tone(
   osc.type = type;
   osc.frequency.setValueAtTime(freq, start);
   gain.gain.setValueAtTime(0.0001, start);
-  gain.gain.exponentialRampToValueAtTime(amp, start + 0.012);
-  gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+  gain.gain.linearRampToValueAtTime(amp, start + 0.012);
+  gain.gain.linearRampToValueAtTime(0.0001, start + duration);
   osc.connect(gain);
   gain.connect(bus(ctx));
   osc.start(start);
   osc.stop(start + duration + 0.02);
-}
-
-function noise(ctx: AudioContext, start: number, duration: number, amp: number): void {
-  const length = Math.floor(ctx.sampleRate * duration);
-  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-  const data = buffer.getChannelData(0);
-  for (let i = 0; i < length; i++) {
-    data[i] = (Math.random() * 2 - 1) * (1 - i / length);
-  }
-  const source = ctx.createBufferSource();
-  source.buffer = buffer;
-  const filter = ctx.createBiquadFilter();
-  filter.type = 'highpass';
-  filter.frequency.value = 900;
-  const gain = ctx.createGain();
-  gain.gain.setValueAtTime(amp, start);
-  gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-  source.connect(filter);
-  filter.connect(gain);
-  gain.connect(bus(ctx));
-  source.start(start);
-  source.stop(start + duration);
 }

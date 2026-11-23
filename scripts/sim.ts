@@ -1,7 +1,7 @@
 import { chooseMove, hardMove, rootScores, terminalScore } from '../src/ai';
 import { applyMove, canUndo, createMatch, undoMatch } from '../src/match';
-import { emptyBoard, legalMoves, other, winnerOf, winningMoves } from '../src/rules';
-import type { Board, Difficulty, Mark } from '../src/types';
+import { emptyBoard, legalMoves, other, winLength, winnerOf, winningMoves } from '../src/rules';
+import type { Board, BoardSize, Difficulty, Mark } from '../src/types';
 
 type Seat = { aiMark: Mark; aiFirst: boolean };
 
@@ -209,6 +209,50 @@ console.log('matches');
   report('medium vs kid', 160, mediumKid);
   check('medium sometimes beats a kid', mediumKid.win >= 24, `${mediumKid.win} wins`);
   check('a kid can still beat or tie medium', mediumKid.loss + mediumKid.tie >= 24, `losses ${mediumKid.loss} ties ${mediumKid.tie}`);
+}
+
+console.log('board sizes');
+{
+  const lengths: Record<BoardSize, number> = { 3: 3, 4: 4, 5: 4, 6: 4, 7: 5, 8: 5 };
+  (Object.keys(lengths) as unknown as BoardSize[]).forEach((size) => {
+    const numeric = Number(size) as BoardSize;
+    check(`${numeric}×${numeric} needs ${lengths[numeric]}`, winLength(numeric) === lengths[numeric]);
+    const board = emptyBoard(numeric);
+    check(`${numeric}×${numeric} starts empty`, board.length === numeric * numeric && winnerOf(board) === null);
+    for (let i = 0; i < lengths[numeric] - 1; i++) board[i] = 'X';
+    check(`${numeric}×${numeric} ignores a short row`, winnerOf(board) === null);
+    board[lengths[numeric] - 1] = 'X';
+    const win = winnerOf(board);
+    check(
+      `${numeric}×${numeric} counts the required row`,
+      win?.mark === 'X' && win.line.length === lengths[numeric],
+      win?.line.join(',') ?? 'none',
+    );
+  });
+
+  const five = emptyBoard(5);
+  five[0] = 'X';
+  five[1] = 'X';
+  five[2] = 'X';
+  five[10] = 'O';
+  check('5×5 medium takes the fourth mark', chooseMove(five.slice(), 'X', 'medium') === 3);
+  check('5×5 medium blocks the fourth mark', chooseMove(five.slice(), 'O', 'medium') === 3);
+  check('5×5 hard takes the fourth mark', chooseMove(five.slice(), 'X', 'hard') === 3);
+  check('5×5 hard blocks the fourth mark', chooseMove(five.slice(), 'O', 'hard') === 3);
+  let easyBlocks = 0;
+  for (let i = 0; i < 80; i++) if (chooseMove(five.slice(), 'O', 'easy') === 3) easyBlocks += 1;
+  check('5×5 easy rarely blocks', easyBlocks < 32, `${easyBlocks}/80`);
+
+  const eight = emptyBoard(8);
+  const started = Date.now();
+  const opening = chooseMove(eight, 'X', 'hard');
+  const elapsed = Date.now() - started;
+  check('8×8 hard answers without a full search', elapsed < 250 && eight[opening] === null, `${elapsed}ms move ${opening}`);
+
+  let wide = createMatch({ mode: 'friend', youMark: 'O', first: 'you', size: 4 });
+  wide = must(applyMove(wide, 15));
+  check('4×4 accepts the last cell', wide.board[15] === 'O' && wide.turn === 'opponent');
+  check('4×4 rejects a cell past the board', applyMove(wide, 16).ok === false);
 }
 
 console.log('undo');

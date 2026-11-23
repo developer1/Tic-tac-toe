@@ -1,5 +1,5 @@
 import { emptyBoard, isFull, other, winnerOf } from './rules';
-import type { Board, Mark, Mode, Result, Side } from './types';
+import type { Board, BoardSize, Mark, Mode, Result, Side } from './types';
 
 export interface MoveRecord {
   index: number;
@@ -9,6 +9,7 @@ export interface MoveRecord {
 export interface Match {
   mode: Mode;
   youMark: Mark;
+  size: BoardSize;
   board: Board;
   turn: Side;
   history: MoveRecord[];
@@ -16,11 +17,13 @@ export interface Match {
   line: number[] | null;
 }
 
-export function createMatch(opts: { mode: Mode; youMark: Mark; first: Side }): Match {
+export function createMatch(opts: { mode: Mode; youMark: Mark; first: Side; size?: BoardSize }): Match {
+  const size = opts.size ?? 3;
   return {
     mode: opts.mode,
     youMark: opts.youMark,
-    board: emptyBoard(),
+    size,
+    board: emptyBoard(size),
     turn: opts.first,
     history: [],
     result: null,
@@ -39,7 +42,7 @@ export function canUndo(match: Match): boolean {
 
 export function applyMove(match: Match, index: number): { ok: true; match: Match } | { ok: false } {
   if (match.result) return { ok: false };
-  if (index < 0 || index > 8 || match.board[index]) return { ok: false };
+  if (index < 0 || index >= match.board.length || match.board[index]) return { ok: false };
 
   const next = cloneMatch(match);
   const side = next.turn;
@@ -88,6 +91,7 @@ function cloneMatch(match: Match): Match {
   return {
     mode: match.mode,
     youMark: match.youMark,
+    size: match.size,
     board: match.board.slice(),
     turn: match.turn,
     history: match.history.slice(),

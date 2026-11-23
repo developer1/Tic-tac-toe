@@ -1,18 +1,15 @@
-import type { Difficulty, FirstChoice, Mark, Scores, Settings, Tally } from './types';
+import type { BoardSize, Difficulty, FirstChoice, Mark, Scores, Settings, Tally } from './types';
+import { isBoardSize } from './rules';
 
 const SETTINGS_KEY = 'neon-tac.settings.v1';
 const SCORES_KEY = 'neon-tac.scores.v1';
 
 export const DEFAULT_SETTINGS: Settings = {
   sound: true,
-  haptics: true,
   difficulty: 'easy',
   humanMark: 'X',
   first: 'player',
-  friendYou: 'You',
-  friendOpp: 'Kid',
-  robotYou: 'You',
-  robotOpp: 'Robot',
+  size: 3,
 };
 
 export const DEFAULT_SCORES: Scores = {
@@ -27,14 +24,10 @@ export function loadSettings(): Settings {
     const parsed = JSON.parse(raw) as Partial<Settings>;
     return {
       sound: bool(parsed.sound, DEFAULT_SETTINGS.sound),
-      haptics: bool(parsed.haptics, DEFAULT_SETTINGS.haptics),
       difficulty: difficulty(parsed.difficulty),
       humanMark: mark(parsed.humanMark),
       first: first(parsed.first),
-      friendYou: name(parsed.friendYou, DEFAULT_SETTINGS.friendYou),
-      friendOpp: name(parsed.friendOpp, DEFAULT_SETTINGS.friendOpp),
-      robotYou: name(parsed.robotYou, DEFAULT_SETTINGS.robotYou),
-      robotOpp: name(parsed.robotOpp, DEFAULT_SETTINGS.robotOpp),
+      size: boardSize(parsed.size),
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -61,11 +54,6 @@ export function loadScores(): Scores {
 
 export function saveScores(scores: Scores): void {
   write(SCORES_KEY, JSON.stringify(scores));
-}
-
-export function displayName(value: string, fallback: string): string {
-  const clean = value.replace(/\s+/g, ' ').trim();
-  return clean.length > 0 ? clean.slice(0, 18) : fallback;
 }
 
 function cloneScores(scores: Scores): Scores {
@@ -103,9 +91,8 @@ function first(value: unknown): FirstChoice {
   return value === 'opponent' || value === 'random' || value === 'player' ? value : 'player';
 }
 
-function name(value: unknown, fallback: string): string {
-  if (typeof value !== 'string') return fallback;
-  return value.replace(/\s+/g, ' ').trim().slice(0, 18);
+function boardSize(value: unknown): BoardSize {
+  return typeof value === 'number' && isBoardSize(value) ? value : DEFAULT_SETTINGS.size;
 }
 
 function read(key: string): string | null {
