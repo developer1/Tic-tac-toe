@@ -177,7 +177,7 @@ class Session {
     const result = this.match.result;
     if (result) {
       this.commitScore(result);
-      window.setTimeout(() => this.playOutcome(result, mode), 80);
+      this.playOutcome(result, mode);
       this.paint({ animateIndex: index, handoff: true, freshGlow: true });
     } else {
       playPlace(placed, step);

@@ -7,81 +7,86 @@ export function setMuted(next: boolean): void {
   if (master) master.gain.value = next ? 0 : 1;
 }
 
-/** Create and resume the context inside a user gesture. Safari stays silent until this runs. */
+/**
+ * Safari only keeps audio if resume() and the first nodes are started in the
+ * same turn as the tap. Waiting on the resume promise, or starting a buffer
+ * before resume(), leaves the context suspended and every later note silent.
+ */
 export function unlockAudio(): void {
+  if (muted) return;
   try {
     const ctx = ensure();
+    void ctx.resume().catch(() => undefined);
     const buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(ctx.destination);
-    source.start();
-    if (ctx.state !== 'running') void ctx.resume();
+    source.start(0);
   } catch {
-    /* Sound is optional if a browser blocks the audio device. */
+    /* The real notes below still try to resume and play. */
   }
 }
 
 export function playPlace(mark: 'X' | 'O', step: number): void {
-  audible((ctx, when) => {
+  audible((ctx) => {
     const base = mark === 'X' ? 740 : 494;
     const freq = base * (1 + Math.min(step, 8) * 0.03);
-    tone(ctx, freq, when, 0.12, 'triangle', 0.55);
-    tone(ctx, freq * 2, when, 0.09, 'sine', 0.22);
+    tone(ctx, freq, 0, 0.14, 'triangle', 0.62);
+    tone(ctx, freq * 2, 0, 0.1, 'sine', 0.28);
   });
 }
 
 export function playWin(): void {
-  audible((ctx, when) => {
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-    notes.forEach((freq, index) => {
-      const start = when + index * 0.09;
-      tone(ctx, freq, start, 0.2, 'triangle', 0.48);
-      tone(ctx, freq * 2, start, 0.14, 'sine', 0.16);
+  audible((ctx) => {
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, index) => {
+      const delay = index * 0.09;
+      tone(ctx, freq, delay, 0.22, 'triangle', 0.55);
+      tone(ctx, freq * 2, delay, 0.16, 'sine', 0.2);
     });
   });
 }
 
 export function playLose(): void {
-  audible((ctx, when) => {
+  audible((ctx) => {
     [392, 311.13, 246.94].forEach((freq, index) => {
-      tone(ctx, freq, when + index * 0.1, 0.22, 'triangle', 0.42);
+      tone(ctx, freq, index * 0.1, 0.24, 'triangle', 0.5);
     });
   });
 }
 
 export function playTie(): void {
-  audible((ctx, when) => {
-    tone(ctx, 494, when, 0.16, 'triangle', 0.42);
-    tone(ctx, 659.25, when + 0.11, 0.2, 'sine', 0.36);
+  audible((ctx) => {
+    tone(ctx, 494, 0, 0.18, 'triangle', 0.5);
+    tone(ctx, 659.25, 0.1, 0.22, 'sine', 0.42);
   });
 }
 
 export function playUndo(): void {
-  audible((ctx, when) => {
+  audible((ctx) => {
+    const start = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(640, when);
-    osc.frequency.exponentialRampToValueAtTime(160, when + 0.14);
-    gain.gain.setValueAtTime(0.4, when);
-    gain.gain.linearRampToValueAtTime(0.0001, when + 0.15);
+    osc.frequency.setValueAtTime(640, start);
+    osc.frequency.exponentialRampToValueAtTime(180, start + 0.16);
+    gain.gain.setValueAtTime(0.5, start);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.16);
     osc.connect(gain);
     gain.connect(bus(ctx));
-    osc.start(when);
-    osc.stop(when + 0.16);
-    tone(ctx, 220, when, 0.08, 'triangle', 0.28);
+    osc.start(start);
+    osc.stop(start + 0.18);
+    tone(ctx, 220, 0, 0.1, 'triangle', 0.36);
   });
 }
 
 export function playButton(): void {
-  audible((ctx, when) => {
-    tone(ctx, 988, when, 0.06, 'triangle', 0.4);
-    tone(ctx, 1480, when, 0.05, 'sine', 0.18);
+  audible((ctx) => {
+    tone(ctx, 880, 0, 0.09, 'triangle', 0.5);
+    tone(ctx, 1320, 0, 0.07, 'sine', 0.24);
   });
 }
 
-function audible(play: (ctx: AudioContext, when: number) => void): void {
+function audible(play: (ctx: AudioContext) => void): void {
   if (muted) return;
   let ctx: AudioContext;
   try {
@@ -89,15 +94,14 @@ function audible(play: (ctx: AudioContext, when: number) => void): void {
   } catch {
     return;
   }
-  const run = () => {
-    if (muted || ctx.state !== 'running') return;
-    play(ctx, ctx.currentTime + 0.015);
-  };
-  if (ctx.state === 'running') {
-    run();
-    return;
+  // Call resume, then start the notes, before this turn ends. Safari ignores
+  // notes created in the resume promise.
+  if (ctx.state !== 'running') void ctx.resume().catch(() => undefined);
+  try {
+    play(ctx);
+  } catch {
+    /* One bad note should not stop the move. */
   }
-  void ctx.resume().then(run).catch(() => undefined);
 }
 
 function ensure(): AudioContext {
@@ -124,20 +128,21 @@ function bus(ctx: AudioContext): GainNode {
 function tone(
   ctx: AudioContext,
   freq: number,
-  start: number,
+  delay: number,
   duration: number,
   type: OscillatorType,
   amp: number,
 ): void {
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
+  const start = ctx.currentTime + delay;
+  const end = start + Math.max(duration, 0.04);
   osc.type = type;
   osc.frequency.setValueAtTime(freq, start);
-  gain.gain.setValueAtTime(0.0001, start);
-  gain.gain.linearRampToValueAtTime(amp, start + 0.012);
-  gain.gain.linearRampToValueAtTime(0.0001, start + duration);
+  gain.gain.setValueAtTime(Math.max(amp, 0.001), start);
+  gain.gain.exponentialRampToValueAtTime(0.001, end);
   osc.connect(gain);
   gain.connect(bus(ctx));
   osc.start(start);
-  osc.stop(start + duration + 0.02);
+  osc.stop(end + 0.02);
 }
