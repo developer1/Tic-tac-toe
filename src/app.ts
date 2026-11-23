@@ -669,7 +669,7 @@ function glyph(mark: Mark, animate: boolean): SVGElement {
   if (mark === 'X') {
     root.append(svg('path', { d: 'M26 26 L74 74' }), svg('path', { d: 'M74 26 L26 74' }));
   } else {
-    root.append(svg('path', { d: 'M50 22 A28 28 0 1 1 49.9 22' }));
+    root.append(svg('circle', { cx: '50', cy: '50', r: '28' }));
   }
   return root;
 }
@@ -820,6 +820,7 @@ function build(root: HTMLElement): Ui {
   const sparks = el('div', { class: 'sparks', 'aria-hidden': 'true' });
   for (let i = 0; i < 8; i++) sparks.append(el('span', { class: 'spark' }));
   const board = el('div', { class: 'board', id: 'board' }, mountains, cellsWrap, wires, sparks);
+  const frame = el('div', { class: 'board-frame' }, board);
 
   const undo = el(
     'button',
@@ -828,7 +829,7 @@ function build(root: HTMLElement): Ui {
     el('span', {}, 'Undo'),
   );
   const rematch = el('button', { class: 'rematch', type: 'button', id: 'rematch' }, 'Rematch');
-  const game = el('section', { class: 'game', id: 'game' }, banner, scoreboard, el('div', { class: 'board-wrap' }, board), el('div', { class: 'dock' }, rematch, undo));
+  const game = el('section', { class: 'game', id: 'game' }, banner, scoreboard, el('div', { class: 'board-wrap' }, frame), el('div', { class: 'dock' }, rematch, undo));
 
   const shell = el('main', { class: 'shell' }, topbar, home, game);
 
